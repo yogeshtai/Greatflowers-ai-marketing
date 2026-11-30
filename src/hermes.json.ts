@@ -8,6 +8,10 @@ export class HermesUpstreamError extends Error {
   override name = "HermesUpstreamError";
 }
 
+export class HermesAuthenticationError extends HermesUpstreamError {
+  override name = "HermesAuthenticationError";
+}
+
 export interface HermesJSONOptions {
   // A fresh conversation is useful only after both the original output and
   // its repair were structurally invalid. Upstream/time-out failures are never
@@ -75,6 +79,9 @@ async function requestHermesJSONConversation<T>(
     }
     const output = data.choices?.[0]?.message?.content;
     if (typeof output === "string") {
+      if (/^(?:⚠\uFE0F?\s*)?provider authentication failed\b/i.test(output.trim())) {
+        throw new HermesAuthenticationError("Hermes could not authenticate with its model provider. Check the provider credentials on the Hermes gateway.");
+      }
       const upstreamFailure = upstreamFailureMessage(output);
       if (upstreamFailure) throw new HermesUpstreamError(upstreamFailure);
     }

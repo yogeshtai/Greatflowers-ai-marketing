@@ -59,6 +59,8 @@ export function createGfClient(project: ProjectConfig, token: string) {
     return http(`${baseUrl}${path}${qs ? `?${qs}` : ""}`, { headers: auth });
   };
   const rows = (body: any): Json[] => (Array.isArray(body) ? body : Array.isArray(body?.data) ? body.data : body?.data?.data ?? []);
+  const lastPageOf = (body: any, page: number) => Number(body?.last_page ?? body?.data?.last_page ?? body?.meta?.last_page ?? page);
+  const approvedProducts = { status: 1, is_approved: 1 };
   // Fetches up to `wanted` rows. When the project's admin API caps the page size below that, it
   // walks the pages instead; otherwise it sends the single request it always has.
   const list = async (path: string, params: (paginate: number) => Record<string, string | number>, wanted: number): Promise<Json[]> => {
@@ -69,7 +71,7 @@ export function createGfClient(project: ProjectConfig, token: string) {
       const body = await get(path, { ...params(maxPage), page });
       const batch = rows(body);
       all.push(...batch);
-      const lastPage = Number(body?.last_page ?? body?.data?.last_page ?? body?.meta?.last_page ?? page);
+      const lastPage = lastPageOf(body, page);
       if (!batch.length || page >= lastPage || all.length >= wanted) break;
     }
     return all.slice(0, wanted);
@@ -92,7 +94,19 @@ export function createGfClient(project: ProjectConfig, token: string) {
       return list("/category", (paginate) => ({ type: "post", paginate }), 200);
     },
     async searchProducts(search: string, limit = 10) {
-      return list("/product", (paginate) => ({ status: 1, is_approved: 1, paginate, ...(search ? { search } : {}) }), limit);
+      return list("/product", (paginate) => ({ ...approvedProducts, paginate, ...(search ? { search } : {}) }), limit);
+    },
+    async listApprovedProducts(): Promise<Json[]> {
+      const products = new Map<unknown, Json>();
+      const paginate = Math.min(project.adminApiMaxPageSize ?? 100, 100);
+      for (let page = 1; ; page++) {
+        const body = await get("/product", { ...approvedProducts, paginate, page });
+        const batch = rows(body);
+        const previousSize = products.size;
+        for (const product of batch) products.set(product.id, product);
+        if (page >= lastPageOf(body, page)) return [...products.values()];
+        if (products.size === previousSize) throw new Error("Catalog pagination stopped returning new products");
+      }
     },
     async uploadAttachment(file: Buffer, fileName: string, mimeType: string): Promise<number> {
       const form = new FormData();

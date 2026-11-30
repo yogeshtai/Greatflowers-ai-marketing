@@ -47,6 +47,7 @@ export const WIKI_SUBJECTS: WikiSubject[] = [
   { title: "Statice", botanicalName: "Limonium sinuatum", aliases: ["statice", "limonium"] },
   { title: "Waxflowers", botanicalName: "Chamelaucium uncinatum", aliases: ["waxflower", "waxflowers", "wax flower", "wax flowers"] },
   { title: "Yarrow", botanicalName: "Achillea millefolium", aliases: ["yarrow"] },
+  { title: "Goldenrod", botanicalName: "Solidago", aliases: ["goldenrod", "solidago"] },
   { title: "Hypericum Berries", botanicalName: "Hypericum", aliases: ["hypericum", "hypericum berries"] },
   { title: "Proteas", botanicalName: "Protea", aliases: ["protea", "proteas"] },
   { title: "Anthuriums", botanicalName: "Anthurium andraeanum", aliases: ["anthurium", "anthuriums"] },
@@ -213,7 +214,7 @@ export function validateWiki(output: string, context: { project: ProjectConfig; 
 export async function generateDailyWikiDraft(project: ProjectConfig, signal?: AbortSignal, onDraftSaved?: () => void) {
   const environment = gfApiHost(project);
   const context = await withGfClient(project, async (client) => {
-    const [wikis, rawProducts] = await Promise.all([client.listWikis(), client.searchProducts("", 100)]);
+    const [wikis, rawProducts] = await Promise.all([client.listWikis(), client.listApprovedProducts()]);
     return { wikis, products: rawProducts.map(toCatalogProduct).filter((product) => product.imageUrl) };
   });
   if (!context.products.length) throw new Error("No catalog products with images are available for the wiki entry");

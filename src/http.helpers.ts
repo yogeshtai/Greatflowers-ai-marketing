@@ -52,6 +52,7 @@ export async function withRetry<T>(
       (error instanceof Error &&
         (error.name === "HermesOutputError" ||
           error.name === "HermesUpstreamError" ||
+          error.name === "HermesAuthenticationError" ||
           error.name === "TimeoutError" ||
           error.name === "AbortError" ||
           error.message.includes("did not return")));

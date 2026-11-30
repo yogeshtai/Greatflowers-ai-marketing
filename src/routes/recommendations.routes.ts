@@ -7,7 +7,7 @@ import { generateMarketingStrategy } from "../hermes.js";
 import { getWebsiteContext } from "../website.context.js";
 import { getRecentRecommendations, recordRecommendation } from "../recommendation.store.js";
 import { singleFlight, abortOnDisconnect, withRetry } from "../http.helpers.js";
-import { HermesUpstreamError } from "../hermes.json.js";
+import { HermesAuthenticationError, HermesUpstreamError } from "../hermes.json.js";
 import { HERMES_TIMEOUT_MS } from "../ai.limits.js";
 import { projectLockKey } from "../projects/index.js";
 import { projectOf } from "../projects/http.js";
@@ -302,9 +302,10 @@ ${recommendation.additionalContext}
       );
 
       if (res.destroyed || res.headersSent) return;
+      const authenticationFailed = error instanceof HermesAuthenticationError;
       const timedOut = error instanceof HermesUpstreamError ||
         (error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError"));
-      return res.status(timedOut ? 504 : 500).json({
+      return res.status(authenticationFailed ? 502 : timedOut ? 504 : 500).json({
         success: false,
 
         error:

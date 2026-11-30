@@ -360,6 +360,22 @@ test("admin API: GreatFlowers requests are unchanged; One Price Flowers pages at
   assert.equal(opfCategories.length, 200, "same number of rows as one large request would return");
 });
 
+test("the wiki catalog lookup follows all approved product pages", async (t) => {
+  withEnv(t, { GF_ADMIN_API_URL: "https://gf.test/api/admin", GF_ADMIN_EMAIL: "a@b.c", GF_ADMIN_PASSWORD: "x" });
+  const pages: string[] = [];
+  t.mock.method(globalThis, "fetch", async (url: unknown) => {
+    const { pathname, searchParams } = new URL(String(url));
+    assert.equal(pathname, "/api/admin/product");
+    assert.equal(searchParams.get("status"), "1");
+    assert.equal(searchParams.get("is_approved"), "1");
+    const page = searchParams.get("page")!;
+    pages.push(page);
+    return Response.json({ data: { last_page: 3, data: [{ id: Number(page) }] } });
+  });
+  assert.deepEqual(await createGfClient(greatflowers, "token").listApprovedProducts(), [{ id: 1 }, { id: 2 }, { id: 3 }]);
+  assert.deepEqual(pages, ["1", "2", "3"]);
+});
+
 test("queue pages describe each brand's own draft schedule, read from its crons", (t) => {
   for (const name of ["BLOG_AUTOGENERATE", "WIKI_AUTOGENERATE", "ARTICLE_AUTOGENERATE", "OPF_BLOG_AUTOGENERATE", "OPF_WIKI_AUTOGENERATE", "OPF_ARTICLE_AUTOGENERATE"]) {
     const previous = process.env[name];

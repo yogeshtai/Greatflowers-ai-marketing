@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { requestHermesJSON, HermesOutputError, HermesUpstreamError } from "./hermes.json.js";
+import { requestHermesJSON, HermesAuthenticationError, HermesOutputError, HermesUpstreamError } from "./hermes.json.js";
 import { withRetry } from "./http.helpers.js";
 import { parseModelJSON } from "./model.json.js";
 
@@ -131,6 +131,22 @@ test("a structured upstream error does not start a JSON repair", async (t) => {
   await assert.rejects(
     () => requestHermesJSON("Return JSON", JSON.parse),
     HermesUpstreamError,
+  );
+  assert.equal(calls, 1);
+});
+
+test("a Hermes provider authentication warning fails immediately and omits credential details", async (t) => {
+  const oldKey = process.env.HERMES_API_KEY;
+  process.env.HERMES_API_KEY = "test-only";
+  t.after(() => { if (oldKey === undefined) delete process.env.HERMES_API_KEY; else process.env.HERMES_API_KEY = oldKey; });
+  let calls = 0;
+  t.mock.method(globalThis, "fetch", async () => {
+    calls++;
+    return Response.json({ choices: [{ message: { content: "⚠️ Provider authentication failed: private upstream details" } }] });
+  });
+  await assert.rejects(
+    () => withRetry(() => requestHermesJSON("Return JSON", JSON.parse, undefined, undefined, { freshRetries: 1 })),
+    { name: HermesAuthenticationError.name, message: "Hermes could not authenticate with its model provider. Check the provider credentials on the Hermes gateway." },
   );
   assert.equal(calls, 1);
 });

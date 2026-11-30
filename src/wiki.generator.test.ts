@@ -37,6 +37,7 @@ test("wiki subject selection prefers catalog relevance and treats singular alias
   assert.equal(selectWikiSubject([], products).title, "Roses");
   assert.equal(selectWikiSubject(["Rose"], products).title, "Lilies");
   assert.equal(selectWikiSubject(["Roses"], [{ ...products[0]!, name: "Calla Lily Bouquet", description: "White calla lilies." }]).title, "Calla Lilies");
+  assert.equal(selectWikiSubject(["Chrysanthemums"], [{ ...products[0]!, name: "Fall Pumpkin Bloom", description: "Spider mums with solidago." }]).title, "Goldenrod");
   assert.throws(() => selectWikiSubject(["Baby's Breath (Gypsophila)"], [{ ...products[0]!, name: "White Tribute", description: "Delicate baby's breath with fresh greenery." }]), /No unused wiki subject/);
   assert.throws(() => selectWikiSubject(["Orchid (Phalaenopsis)"], [{ ...products[0]!, name: "Purple Orchid", description: "Purple orchids." }]), /No unused wiki subject/);
   assert.throws(() => selectWikiSubject([], [{ ...products[0]!, name: "Seasonal Bouquet", description: "Mixed fresh stems." }]), /No unused wiki subject/);

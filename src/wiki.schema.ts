@@ -18,8 +18,8 @@ export const GeneratedWikiSchema = z.object({
   description: z.string().min(80).max(300).refine(plainText, "description must be plain text"),
   metaTitle: z.string().min(10).max(55).refine(plainText, "metaTitle must be plain text"),
   metaDescription: z.string().min(120).max(170).refine(plainText, "metaDescription must be plain text"),
-  productIds: z.array(z.number().int()).min(1).max(4).refine((ids) => new Set(ids).size === ids.length, "productIds must be unique"),
-  heroProductId: z.number().int(),
+  productIds: z.array(z.number().int()).max(4).refine((ids) => new Set(ids).size === ids.length, "productIds must be unique"),
+  heroProductId: z.number().int().nullable(),
   imageConcept: z.string().min(60).max(500),
   html: z.string().min(2500)
     .refine(allowedMarkup, "html contains unsupported tags or attributes")

@@ -80,8 +80,7 @@ export function selectWikiSubject(existingTitles: string[], products: CatalogPro
   const ranked = available
     .map((subject, order) => ({ subject, order, matches: products.filter((product) => mentions(product, subject.aliases, subject.excludeAliases)).length }))
     .sort((a, b) => b.matches - a.matches || a.order - b.order);
-  if (!ranked[0]?.matches) throw new Error("No unused wiki subject is supported by a verified catalog product; add subjects or improve product descriptions before generating another entry");
-  return ranked[0].subject;
+  return ranked[0]!.subject;
 }
 
 export function resolveWikiLinks(project: ProjectConfig, html: string, products: CatalogProduct[], base: string): string {
@@ -125,7 +124,7 @@ CONTENT STRUCTURE
 - Use short paragraphs and plain US English. No hype, urgency, exclamation marks or keyword stuffing.
 
 PRODUCT RULES
-- Choose 1-4 genuinely relevant products from the supplied catalog. Every productId must come from the list. Up to the first two will also appear as product cards inside the wiki.
+${products.length ? "- Choose 1-4 genuinely relevant products from the supplied catalog. Every productId must come from the list. Up to the first two will also appear as product cards inside the wiki." : "- No verified catalog products match this subject. Return productIds: [] and heroProductId: null. Do not name or link products, imply this flower is sold by the store, or invent catalog availability. Write an educational encyclopedia entry."}
 - Mention each selected product naturally once and link it exactly as <a href="PRODUCT:<id>">Product Name</a>.
 - Do not describe colors, flowers, vase or style unless the supplied catalog description explicitly confirms them.
 - End with one modest sentence linking <a href="HOME">${brand}</a>.
@@ -133,7 +132,7 @@ PRODUCT RULES
 HTML may contain only <p>, <h2>, <h3>, <ul>, <li>, <strong>, <em> and <a>. No <h1>, images, product-card markup, styles or scripts.
 
 IMAGE
-- heroProductId must be one of productIds and should be the closest visual reference.
+${products.length ? "- heroProductId must be one of productIds and should be the closest visual reference." : "- heroProductId must be null. The botanical image will be generated from the subject and imageConcept without a product reference."}
 - imageConcept describes a specific 4:3 botanical editorial photograph: recognizable flower structure, composition, surface/background and lighting. No people and no text.
 
 SEO
@@ -146,7 +145,7 @@ SEO
 
 OUTPUT CONTRACT
 Return this object itself at the top level—never a validation report, summary, wrapper, file or status object:
-{"title":"${subject.title}","slug":"${slugForWikiTitle(subject.title)}","botanicalName":"${subject.botanicalName}","authorName":"${authorName}","description":"...","metaTitle":"...","metaDescription":"...","productIds":[${products[0]?.id ?? 1}],"heroProductId":${products[0]?.id ?? 1},"imageConcept":"...","html":"<p>...</p>"}`;
+{"title":"${subject.title}","slug":"${slugForWikiTitle(subject.title)}","botanicalName":"${subject.botanicalName}","authorName":"${authorName}","description":"...","metaTitle":"...","metaDescription":"...","productIds":[${products[0]?.id ?? ""}],"heroProductId":${products[0]?.id ?? "null"},"imageConcept":"...","html":"<p>...</p>"}`;
 }
 
 const WIKI_KEYS = ["title", "slug", "botanicalName", "authorName", "description", "metaTitle", "metaDescription", "productIds", "heroProductId", "imageConcept", "html"] as const;
@@ -200,7 +199,10 @@ export function validateWiki(output: string, context: { project: ProjectConfig; 
   if (context.existingSlugs.includes(wiki.slug)) throw new Error("slug duplicates an existing wiki entry");
   const allowed = new Set(context.products.map((product) => product.id));
   if (wiki.productIds.some((id) => !allowed.has(id))) throw new Error("productIds contains an unknown catalog product");
-  if (!wiki.productIds.includes(wiki.heroProductId)) throw new Error("heroProductId must be one of productIds");
+  if (wiki.productIds.length ? wiki.heroProductId === null || !wiki.productIds.includes(wiki.heroProductId) : wiki.heroProductId !== null) {
+    throw new Error("heroProductId must be one of productIds, or null when productIds is empty");
+  }
+  if (context.products.length && !wiki.productIds.length) throw new Error("Select at least one verified catalog product when matching products are available");
   const selected = new Set(wiki.productIds);
   const linked = [...wiki.html.matchAll(/href="PRODUCT:(\d+)"/g)].map((match) => Number(match[1]));
   if (linked.some((id) => !selected.has(id))) throw new Error("html links a product that is not listed in productIds");
@@ -217,7 +219,6 @@ export async function generateDailyWikiDraft(project: ProjectConfig, signal?: Ab
     const [wikis, rawProducts] = await Promise.all([client.listWikis(), client.listApprovedProducts()]);
     return { wikis, products: rawProducts.map(toCatalogProduct).filter((product) => product.imageUrl) };
   });
-  if (!context.products.length) throw new Error("No catalog products with images are available for the wiki entry");
 
   const localDrafts = (await getWikiDrafts(project)).filter((draft) => draft.environment === environment && draft.status !== "rejected");
   const authorName = selectWikiAuthor(project, localDrafts.map((draft) => draft.authorName));
@@ -243,6 +244,6 @@ export async function generateDailyWikiDraft(project: ProjectConfig, signal?: Ab
 }
 
 export async function attachWikiImage(project: ProjectConfig, id: string, wiki: WikiImageInput, productImageUrl: string | null | undefined, signal?: AbortSignal) {
-  const ai = productImageUrl ? await generateWikiImage(project, id, wiki, productImageUrl, signal) : false;
-  return (await updateWikiDraft(project, id, (draft) => ({ ...draft, imageSource: ai ? "ai" : draft.imageSource ?? "product" })))!;
+  const ai = await generateWikiImage(project, id, wiki, productImageUrl, signal);
+  return (await updateWikiDraft(project, id, (draft) => ({ ...draft, ...(ai ? { imageSource: "ai" as const } : productImageUrl && !draft.imageSource ? { imageSource: "product" as const } : {}) })))!;
 }

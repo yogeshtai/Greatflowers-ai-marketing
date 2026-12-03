@@ -20,7 +20,7 @@ export interface WikiDraft {
   metaTitle: string;
   metaDescription: string;
   productIds: number[];
-  heroProductId: number;
+  heroProductId: number | null;
   imageConcept: string;
   html: string;
   createdAt: string;

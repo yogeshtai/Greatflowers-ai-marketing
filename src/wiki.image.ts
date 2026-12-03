@@ -43,7 +43,7 @@ FORMAT: landscape 4:3, 1200×900 final crop, photographic realism, natural color
 STRICTLY: no text, labels, letters, numbers, logos, watermarks, frames, diagrams or UI elements.`;
 }
 
-export async function generateWikiImage(project: ProjectConfig, id: string, wiki: WikiImageInput, productImageUrl: string, signal?: AbortSignal): Promise<boolean> {
+export async function generateWikiImage(project: ProjectConfig, id: string, wiki: WikiImageInput, productImageUrl: string | null | undefined, signal?: AbortSignal): Promise<boolean> {
   const release = tryAcquire("codex");
   if (!release) {
     console.warn("Wiki image skipped: another Codex job is running");
@@ -54,8 +54,8 @@ export async function generateWikiImage(project: ProjectConfig, id: string, wiki
   try {
     await mkdir(imageDir(project), { recursive: true });
     await mkdir(path.join(process.cwd(), "test-creatives"), { recursive: true });
-    const productPath = await downloadToTemp(productImageUrl, `wiki-product-${uuid}.${productImageUrl.split(".").pop()?.split("?")[0] || "webp"}`);
-    temporary.push(productPath);
+    const productPath = productImageUrl ? await downloadToTemp(productImageUrl, `wiki-product-${uuid}.${productImageUrl.split(".").pop()?.split("?")[0] || "webp"}`) : null;
+    if (productPath) temporary.push(productPath);
     const generated = await executeCodex(buildWikiImagePrompt(project, wiki), productPath, `wiki-image-${uuid}.png`, signal);
     temporary.push(generated);
     const finalPath = wikiImagePath(project, id);
@@ -66,7 +66,7 @@ export async function generateWikiImage(project: ProjectConfig, id: string, wiki
     await unlink(legacyWikiImagePath(project, id)).catch(() => undefined);
     return true;
   } catch (error) {
-    console.error("Wiki image generation failed, falling back to the product photo:", error instanceof Error ? error.message : error);
+    console.error(productImageUrl ? "Wiki image generation failed, falling back to the product photo:" : "Wiki image generation failed; regenerate the botanical image before publishing:", error instanceof Error ? error.message : error);
     return false;
   } finally {
     release();

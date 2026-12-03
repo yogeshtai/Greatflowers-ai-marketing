@@ -1,10 +1,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import sharp from "sharp";
+import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { buildWikiPrompt, resolveWikiLinks, selectWikiSubject, validateWiki, WIKI_SUBJECTS } from "./wiki.generator.js";
-import { buildWikiImagePrompt, optimizeWikiImage, WIKI_IMAGE_HEIGHT, WIKI_IMAGE_MIME_TYPE, WIKI_IMAGE_WIDTH } from "./wiki.image.js";
+import { buildWikiImagePrompt, optimizeWikiImage, wikiImagePath, WIKI_IMAGE_HEIGHT, WIKI_IMAGE_MIME_TYPE, WIKI_IMAGE_WIDTH } from "./wiki.image.js";
 import { beginWikiImageRegeneration, endWikiImageRegeneration, isWikiDraftImagePending } from "./wiki.jobs.js";
-import { buildWikiPublishPayload, wikiPublishAfterFor } from "./wiki.publisher.js";
+import { buildWikiPublishPayload, publishWikiDraft, wikiPublishAfterFor } from "./wiki.publisher.js";
+import { addWikiDraft, updateWikiDraft } from "./wiki.store.js";
 import { greatflowers } from "./projects/index.js";
 
 const { wikiDraftCron: WIKI_DRAFT_CRON, wikiRecoveryCrons: WIKI_RECOVERY_CRONS } = greatflowers.schedule;
@@ -38,15 +42,84 @@ test("wiki subject selection prefers catalog relevance and treats singular alias
   assert.equal(selectWikiSubject(["Rose"], products).title, "Lilies");
   assert.equal(selectWikiSubject(["Roses"], [{ ...products[0]!, name: "Calla Lily Bouquet", description: "White calla lilies." }]).title, "Calla Lilies");
   assert.equal(selectWikiSubject(["Chrysanthemums"], [{ ...products[0]!, name: "Fall Pumpkin Bloom", description: "Spider mums with solidago." }]).title, "Goldenrod");
-  assert.throws(() => selectWikiSubject(["Baby's Breath (Gypsophila)"], [{ ...products[0]!, name: "White Tribute", description: "Delicate baby's breath with fresh greenery." }]), /No unused wiki subject/);
-  assert.throws(() => selectWikiSubject(["Orchid (Phalaenopsis)"], [{ ...products[0]!, name: "Purple Orchid", description: "Purple orchids." }]), /No unused wiki subject/);
-  assert.throws(() => selectWikiSubject([], [{ ...products[0]!, name: "Seasonal Bouquet", description: "Mixed fresh stems." }]), /No unused wiki subject/);
+  assert.notEqual(selectWikiSubject(["Baby's Breath (Gypsophila)"], [{ ...products[0]!, name: "White Tribute", description: "Delicate baby's breath with fresh greenery." }]).title, "Baby's Breath");
+  assert.notEqual(selectWikiSubject(["Orchid (Phalaenopsis)"], [{ ...products[0]!, name: "Purple Orchid", description: "Purple orchids." }]).title, "Orchids");
+  assert.equal(selectWikiSubject([], []).title, "Roses");
+});
+
+test("wiki continues with an educational subject after catalog-supported subjects are exhausted", () => {
+  const selected = selectWikiSubject(["Roses", "Lilies"], products);
+  assert.equal(selected.title, "Tulips");
+  const prompt = buildWikiPrompt(greatflowers, selected, [], ["Roses", "Lilies"]);
+  assert.match(prompt, /No verified catalog products match this subject/);
+  assert.match(prompt, /"productIds":\[\],"heroProductId":null/);
+  assert.doesNotMatch(prompt, /Choose 1-4|heroProductId must be one of productIds/);
+  assert.throws(() => selectWikiSubject(WIKI_SUBJECTS.map((item) => item.title), products), /All configured wiki subjects already exist/);
+});
+
+test("educational wiki validates without products but rejects invented products and mismatched hero IDs", () => {
+  const educational = { ...base, productIds: [], heroProductId: null, html: html.replace(/<p>(?:See the|Compare it with the).*?<\/p>/g, "") };
+  const context = { project: greatflowers, subject, existingTitles: [], existingSlugs: [], products: [], base: "https://greatflowers.net" };
+  const wiki = validateWiki(JSON.stringify(educational), context);
+  assert.deepEqual(wiki.productIds, []);
+  assert.equal(wiki.heroProductId, null);
+  assert.match(wiki.html, /href="https:\/\/greatflowers.net\/"/);
+  assert.throws(() => validateWiki(JSON.stringify({ ...educational, productIds: [7], heroProductId: 7 }), context), /unknown catalog product/);
+  assert.throws(() => validateWiki(JSON.stringify({ ...educational, heroProductId: 7 }), context), /heroProductId/);
+  assert.throws(() => validateWiki(JSON.stringify({ ...base, heroProductId: null }), { ...context, products }), /heroProductId/);
+  assert.throws(() => validateWiki(JSON.stringify({ ...educational, html }), context), /not listed in productIds/);
+  assert.throws(() => validateWiki(JSON.stringify(educational), { ...context, products }), /Select at least one/);
+  const payload = buildWikiPublishPayload(greatflowers, { ...wiki, id: "education", status: "approved", createdAt: "", updatedAt: "", attempts: 0, environment: "example.test" }, 42, 0);
+  assert.deepEqual(payload.products, []);
+  assert.equal(payload.wiki_thumbnail_id, 42);
+  assert.doesNotMatch(payload.content, /<figure|From \$/);
 });
 
 test("valid wiki output resolves verified product and home links", () => {
   const wiki = validateWiki(JSON.stringify(base), { project: greatflowers, subject, existingTitles: [], existingSlugs: [], products, base: "https://greatflowers.net" });
   assert.match(wiki.html, /greatflowers\.net\/product\/rose-garden\//);
   assert.match(wiki.html, /href="https:\/\/greatflowers\.net\/"/);
+});
+
+test("educational wiki publishing requires a botanical image and sends no product relations", async (t) => {
+  const dataDir = await mkdtemp(path.join(tmpdir(), "wiki-education-"));
+  t.after(() => rm(dataDir, { recursive: true, force: true }));
+  const settings: Record<string, string> = { GF_ADMIN_API_URL: "https://wiki.test/api/admin", GF_ADMIN_EMAIL: "test@example.test", GF_ADMIN_PASSWORD: "test-only" };
+  const project = { ...greatflowers, dataDir: path.relative(process.cwd(), dataDir), env: (name: string) => settings[name] };
+  const draft = await addWikiDraft(project, { ...base, html: html.replace(/<p>(?:See the|Compare it with the).*?<\/p>/g, ""), productIds: [], heroProductId: null, environment: "wiki.test" });
+  await updateWikiDraft(project, draft.id, (current) => ({ ...current, status: "approved" }));
+  const writes: Array<{ pathname: string; body: any }> = [];
+  t.mock.method(console, "error", () => {});
+  t.mock.method(globalThis, "fetch", async (url: unknown, init?: RequestInit) => {
+    const pathname = new URL(String(url)).pathname;
+    if (pathname.endsWith("/login")) return Response.json({ access_token: "test-only" });
+    assert.doesNotMatch(pathname, /\/product/, "educational entries must not depend on product lookup");
+    if (!init?.method || init.method === "GET") return Response.json([]);
+    if (pathname.endsWith("/attachment")) {
+      assert.ok(init.body instanceof FormData);
+      writes.push({ pathname, body: "image" });
+      return Response.json([{ id: 42 }]);
+    }
+    const body = JSON.parse(String(init.body));
+    writes.push({ pathname, body });
+    return Response.json({ id: 99 });
+  });
+  const missingImage = await publishWikiDraft(project, draft.id);
+  assert.match(missingImage!.error!, /Generate its AI image before publishing/);
+  assert.equal(writes.length, 0, "do not create a remote wiki without an image");
+  const file = wikiImagePath(project, draft.id);
+  await mkdir(path.dirname(file), { recursive: true });
+  await writeFile(file, await sharp({ create: { width: 8, height: 8, channels: 3, background: "white" } }).jpeg().toBuffer());
+  const published = await publishWikiDraft(project, draft.id);
+  assert.equal(published!.status, "published");
+  assert.equal(published!.remoteId, 99);
+  const contentWrites = writes.filter((entry) => entry.body !== "image");
+  assert.equal(contentWrites.length, 2, "create hidden, then update the full wiki payload");
+  for (const entry of contentWrites) {
+    assert.deepEqual(entry.body.products, []);
+    assert.equal(entry.body.wiki_thumbnail_id, 42);
+    assert.doesNotMatch(entry.body.content, /<figure/);
+  }
 });
 
 test("wrapped wiki JSON is recovered and wrong roots produce a concise repair error", () => {

@@ -242,6 +242,15 @@ Run `npm test` for rotation and mocked recommendation regressions,
 `npx tsc --noEmit` for backend type checks, and `cd client && npm run build`
 for the frontend production build. The tests do not contact GA4, Hermes or Meta.
 
+Wiki generation prefers unused flower subjects supported by verified catalog descriptions.
+When those subjects are exhausted, it continues with unused educational subjects without
+product links or claims that the store sells the flower. These drafts use `productIds: []`
+and `heroProductId: null`, and require a generated botanical image before publishing.
+If image generation fails or is busy, use **Make AI image** on the saved draft and retry
+publishing. Existing entries with matching products retain their product-photo fallback.
+Once every configured subject has an entry or queued draft, add subjects to `WIKI_SUBJECTS`
+in `src/wiki.generator.ts`; generation never duplicates an existing subject.
+
 
 ## Projects (multiple brands)
 

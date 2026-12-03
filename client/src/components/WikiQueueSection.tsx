@@ -97,7 +97,7 @@ export function WikiQueueSection() {
           <div style={{ fontSize: 13, marginTop: 4 }}>
             {generation.trigger === "schedule" ? (schedule ? `Started by a scheduled ${schedule.time} run. ` : "Started by a scheduled run. ") : "Started from this page. "}
             {generation.phase === "image"
-              ? "The draft is saved below. Approval becomes available when its 4:3 botanical image finishes or the product-photo fallback is selected. "
+              ? "The draft is saved below. Its 4:3 botanical image is being generated. "
               : "The article is written first, followed by its 4:3 botanical image. "}
             You may leave this page while it runs.
             {elapsedSeconds > 15 * 60 && " It is taking unusually long; check the server logs if it does not finish soon."}
@@ -146,7 +146,7 @@ export function WikiQueueSection() {
                     <div style={{ marginBottom: 12 }}>
                       {wiki.imageSource === "ai" ? (
                         <img src={wikiImageUrl(wiki)} alt={`Wiki image for ${wiki.title}`} style={{ width: "100%", maxWidth: 560, aspectRatio: "4 / 3", objectFit: "cover", borderRadius: 10, border: "1px solid #e0e0d8" }} />
-                      ) : <div style={{ fontSize: 12, color: "#70706a" }}>Wiki image: related product photo fallback.</div>}
+                      ) : <div style={{ fontSize: 12, color: "#70706a" }}>{wiki.heroProductId === null ? "Generate a botanical image before publishing this entry." : "Wiki image: related product photo fallback."}</div>}
                       {(editable || wiki.status === "approved") && <div style={{ marginTop: 8 }}><button className="secondary-button" disabled={busyId === wiki.id || makingImage} onClick={() => run(wiki.id, () => regenerateWikiImage(wiki.id))}>{busyId === wiki.id ? "Making image..." : wiki.imageSource === "ai" ? "New AI image" : "Make AI image"}</button></div>}
                     </div>
 

@@ -108,7 +108,7 @@ export function buildWikiPublishPayload(
 
 async function publish(project: ProjectConfig, draft: WikiDraft) {
   return withGfClient(project, async (client) => {
-    const rawProducts = await client.searchProducts("", 100);
+    const rawProducts = draft.productIds.length ? await client.listApprovedProducts() : [];
     const products = rawProducts.map(toCatalogProduct);
     const selectedProducts = draft.productIds
       .map((id) => products.find((product) => product.id === id))
@@ -135,7 +135,7 @@ async function publish(project: ProjectConfig, draft: WikiDraft) {
 
     const aiImage = await readWikiImage(project, draft.id);
     const hero = products.find((product) => product.id === draft.heroProductId);
-    if (!aiImage && !hero?.imageUrl) throw new Error(`wiki hero product ${draft.heroProductId} has no image on the target environment`);
+    if (!aiImage && !hero?.imageUrl) throw new Error("Wiki has no botanical image. Generate its AI image before publishing.");
     const imageId = await client.uploadAttachment(aiImage ?? await productImage(hero!.imageUrl!), `${draft.slug}.${WIKI_IMAGE_FILE_EXTENSION}`, WIKI_IMAGE_MIME_TYPE);
     const targetStatus: 0 | 1 = wikiLiveMode(project) ? 1 : 0;
     const payload = buildWikiPublishPayload(project, draft, imageId, targetStatus, selectedProducts);

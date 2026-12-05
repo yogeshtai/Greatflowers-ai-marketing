@@ -70,6 +70,15 @@ Fill in your credentials:
 `.env.example` lists every setting with its default, including the optional ones and the
 settings for additional brands.
 
+Production uses Nous through the existing Hermes gateway, with `stealth/tinsel-alpha`
+as the active model and `upstage/solar-mini-4-5:free` as backup. Set `HERMES_PROVIDER`,
+`HERMES_MODEL`, and the comma-separated `HERMES_FALLBACK_MODELS` to override routing.
+Each model has a 240-second budget including JSON repairs; the overall Hermes deadline
+still applies. Provider failures, rate limits, timeouts, and invalid output trigger
+fallback. Authentication failures and caller cancellations stop immediately. All
+responses, including backup responses, must pass the existing content validators.
+These models were priced at zero when checked; provider availability and pricing can change.
+
 ### 4. Google Analytics Setup
 
 Place your GA4 service account JSON file in the root directory as `ga4-service-account.json`.

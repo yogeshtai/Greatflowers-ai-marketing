@@ -38,6 +38,7 @@ async function requestHermesJSONConversation<T>(
   validate: (output: string) => T,
   signal?: AbortSignal,
   jsonSchema?: object,
+  model = "hermes-agent",
 ): Promise<T> {
   const apiKey = process.env.HERMES_API_KEY;
   if (!apiKey) throw new Error("HERMES_API_KEY is not configured");
@@ -53,15 +54,21 @@ async function requestHermesJSONConversation<T>(
     const response = await fetch(process.env.HERMES_API_URL || "http://127.0.0.1:8642/v1/chat/completions", {
       method: "POST", signal: requestSignal,
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
-      body: JSON.stringify({ model: "hermes-agent", messages }),
+      body: JSON.stringify({ model, ...(process.env.HERMES_PROVIDER ? { provider: process.env.HERMES_PROVIDER } : {}), messages }),
       dispatcher: hermesDispatcher,
     } as RequestInit);
     if (!response.ok) {
       const responseBody = await response.text();
+      if (response.status === 401 || response.status === 403) {
+        throw new HermesAuthenticationError("Hermes could not authenticate with its model provider. Check the provider credentials on the Hermes gateway.");
+      }
       if (response.status === 408 || response.status === 504) {
         throw new HermesUpstreamError(
           `Hermes upstream generation timed out (HTTP ${response.status}). Please try again.`
         );
+      }
+      if (response.status === 404 || response.status === 429 || response.status >= 500) {
+        throw new HermesUpstreamError(`Hermes API failed (HTTP ${response.status}). Please try again.`);
       }
       throw new Error(`Hermes API failed (${response.status}): ${responseBody}`);
     }
@@ -121,13 +128,32 @@ export async function requestHermesJSON<T>(
   options: HermesJSONOptions = {},
 ): Promise<T> {
   const freshRetries = Math.max(0, Math.min(2, options.freshRetries ?? 0));
-  for (let freshAttempt = 0; ; freshAttempt++) {
+  const models = [...new Set([
+    process.env.HERMES_MODEL?.trim() || "hermes-agent",
+    ...(process.env.HERMES_FALLBACK_MODELS ?? "").split(",").map(value => value.trim()).filter(Boolean),
+  ])];
+  const deadline = hermesSignal(signal);
+  for (const [index, model] of models.entries()) {
+    const modelSignal = models.length > 1
+      ? AbortSignal.any([deadline, AbortSignal.timeout(Number(process.env.HERMES_MODEL_TIMEOUT_MS) || 240_000)])
+      : deadline;
     try {
-      return await requestHermesJSONConversation(prompt, validate, signal, jsonSchema);
+      for (let freshAttempt = 0; ; freshAttempt++) {
+        try {
+          return await requestHermesJSONConversation(prompt, validate, modelSignal, jsonSchema, model);
+        } catch (error) {
+          if (!(error instanceof HermesOutputError) || freshAttempt >= freshRetries) throw error;
+          modelSignal.throwIfAborted();
+          console.warn(`Hermes output stayed invalid; starting fresh generation attempt ${freshAttempt + 2}/${freshRetries + 1}.`);
+        }
+      }
     } catch (error) {
-      if (!(error instanceof HermesOutputError) || freshAttempt >= freshRetries) throw error;
-      signal?.throwIfAborted();
-      console.warn(`Hermes output stayed invalid; starting fresh generation attempt ${freshAttempt + 2}/${freshRetries + 1}.`);
+      deadline.throwIfAborted();
+      const retryable = error instanceof HermesOutputError || error instanceof HermesUpstreamError
+        || error instanceof TypeError || modelSignal.aborted;
+      if (error instanceof HermesAuthenticationError || !retryable || index === models.length - 1) throw error;
+      console.warn(`Hermes model ${model} failed; trying fallback ${models[index + 1]}.`);
     }
   }
+  throw new HermesUpstreamError("No Hermes model is configured");
 }

@@ -4,6 +4,83 @@ import { requestHermesJSON, HermesAuthenticationError, HermesOutputError, Hermes
 import { withRetry } from "./http.helpers.js";
 import { parseModelJSON } from "./model.json.js";
 
+function modelRouting(t: import("node:test").TestContext) {
+  for (const [key, value] of Object.entries({ HERMES_API_KEY: "test-only", HERMES_PROVIDER: "nous", HERMES_MODEL: "stealth/tinsel-alpha", HERMES_FALLBACK_MODELS: "upstage/solar-mini-4-5:free" })) {
+    const old = process.env[key];
+    process.env[key] = value;
+    t.after(() => { if (old === undefined) delete process.env[key]; else process.env[key] = old; });
+  }
+  t.mock.method(console, "warn", () => {});
+}
+
+test("switches to the backup on provider failure with the explicit Nous provider", async t => {
+  modelRouting(t);
+  const models: string[] = [];
+  t.mock.method(globalThis, "fetch", async (_url: unknown, init: RequestInit) => {
+    const body = JSON.parse(String(init.body));
+    assert.equal(body.provider, "nous");
+    models.push(body.model);
+    return models.length === 1 ? new Response("unavailable", { status: 503 })
+      : Response.json({ choices: [{ message: { content: '{"ok":true}' } }] });
+  });
+  assert.deepEqual(await requestHermesJSON("Test", JSON.parse), { ok: true });
+  assert.deepEqual(models, ["stealth/tinsel-alpha", "upstage/solar-mini-4-5:free"]);
+});
+
+test("validates fallback output and never accepts invalid content after repairs", async t => {
+  modelRouting(t);
+  const models: string[] = [];
+  t.mock.method(globalThis, "fetch", async (_url: unknown, init: RequestInit) => {
+    const body = JSON.parse(String(init.body));
+    models.push(body.model);
+    return Response.json({ choices: [{ message: { content: '{"productId":999}' } }] });
+  });
+  await assert.rejects(() => requestHermesJSON("Product 90 only", output => {
+    const value = JSON.parse(output);
+    if (value.productId !== 90) throw new Error("Unknown catalog product");
+    return value;
+  }), HermesOutputError);
+  assert.deepEqual(models, ["stealth/tinsel-alpha", "stealth/tinsel-alpha", "upstage/solar-mini-4-5:free", "upstage/solar-mini-4-5:free"]);
+});
+
+test("does not switch models on authentication failures or caller cancellation", async t => {
+  modelRouting(t);
+  let calls = 0;
+  t.mock.method(globalThis, "fetch", async () => {
+    calls++;
+    return new Response("private auth details", { status: 401 });
+  });
+  await assert.rejects(() => requestHermesJSON("Test", JSON.parse), HermesAuthenticationError);
+  assert.equal(calls, 1);
+  const controller = new AbortController();
+  t.mock.method(globalThis, "fetch", async () => {
+    calls++;
+    controller.abort();
+    throw controller.signal.reason;
+  });
+  await assert.rejects(() => requestHermesJSON("Test", JSON.parse, controller.signal), { name: "AbortError" });
+  assert.equal(calls, 2);
+});
+
+test("uses fallback after a model timeout while retaining the overall deadline", async t => {
+  modelRouting(t);
+  const old = process.env.HERMES_MODEL_TIMEOUT_MS;
+  process.env.HERMES_MODEL_TIMEOUT_MS = "10";
+  t.after(() => { if (old === undefined) delete process.env.HERMES_MODEL_TIMEOUT_MS; else process.env.HERMES_MODEL_TIMEOUT_MS = old; });
+  let calls = 0;
+  t.mock.method(globalThis, "fetch", async (_url: unknown, init: RequestInit) => {
+    if (++calls === 1) {
+      return await new Promise<Response>((_resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error("test guard")), 1000);
+        init.signal!.addEventListener("abort", () => { clearTimeout(timer); reject(init.signal!.reason); }, { once: true });
+      });
+    }
+    return Response.json({ choices: [{ message: { content: '{"ok":true}' } }] });
+  });
+  assert.deepEqual(await requestHermesJSON("Test", JSON.parse), { ok: true });
+  assert.equal(calls, 2);
+});
+
 test("repairs Markdown with original evidence, validates JSON, and shares the deadline", async (t) => {
   const oldKey = process.env.HERMES_API_KEY;
   process.env.HERMES_API_KEY = "test-only";

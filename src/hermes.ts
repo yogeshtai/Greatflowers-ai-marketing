@@ -7,7 +7,6 @@ import {
   type StoryCreativePlan,
   type MarketingStrategy,
 } from "./strategy.schema.js";
-import { hermesDispatcher, hermesSignal } from "./ai.limits.js";
 import { parseModelJSON } from "./model.json.js";
 import { ART_DIRECTIONS, artDirectionPreferences, SCENE_ENVIRONMENTS, LIGHTING_SETUPS } from "./creative.direction.js";
 import { promptAddendum, type ProjectConfig } from "./projects/index.js";
@@ -1294,63 +1293,13 @@ export async function generateMarketingStrategy(
   }, signal, z.toJSONSchema(marketingStrategySchema));
 }
 
-async function requestHermes(prompt: string, signal?: AbortSignal): Promise<string> {
-  const apiUrl =
-    process.env.HERMES_API_URL ||
-    "http://127.0.0.1:8642/v1/chat/completions";
-
-  const apiKey = process.env.HERMES_API_KEY;
-
-  if (!apiKey) {
-    throw new Error("HERMES_API_KEY is not configured");
-  }
-
-  const response = await fetch(apiUrl, {
-    method: "POST",
-    signal: hermesSignal(signal),
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${apiKey}`,
-    },
-    body: JSON.stringify({
-      model: "hermes-agent",
-      messages: [
-        {
-          role: "user",
-          content: prompt,
-        },
-      ],
-    }),
-    dispatcher: hermesDispatcher,
-  } as RequestInit);
-
-  if (!response.ok) {
-    const errorText = await response.text();
-
-    throw new Error(
-      `Hermes API failed (${response.status}): ${errorText}`
-    );
-  }
-
-  const data = (await response.json()) as any;
-
-  const output = data?.choices?.[0]?.message?.content;
-
-  if (!output || typeof output !== "string") {
-    console.error("Unexpected Hermes API response:", data);
-    throw new Error("Hermes API returned no message content");
-  }
-
-  return output;
-}
-
 export async function generateStoryCreativePlan(
   project: ProjectConfig,
   input: CampaignInput,
   selectedProduct: unknown,
   strategy: Record<string, unknown>
 ): Promise<StoryCreativePlan> {
-  const output = await requestHermes(`
+  return requestHermesJSON(`
 Use the ${project.brand.hermesSkill} skill.
 Create ONLY a dedicated four-slide StoryCreativePlan for the supplied campaign.
 The user explicitly selected Story Creatives. Always produce the connected story,
@@ -1367,6 +1316,5 @@ Use only supplied product facts and verified campaign context. Do not invent pri
 discounts, delivery guarantees, reviews or service claims. Keep hypotheses out of factual copy.${promptAddendum(project)}
 Return ONLY JSON conforming to this schema, with no markdown or explanation:
 ${JSON.stringify(storyCreativePlanSchema.toJSONSchema())}
-`);
-  return storyCreativePlanSchema.parse(parseModelJSON(extractJSON(output)));
+`, output => storyCreativePlanSchema.parse(parseModelJSON(extractJSON(output))), undefined, storyCreativePlanSchema.toJSONSchema());
 }

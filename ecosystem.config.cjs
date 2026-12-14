@@ -15,7 +15,8 @@ module.exports = {
         HERMES_PROVIDER: 'nous',
         HERMES_MODEL: 'stealth/tinsel-alpha',
         HERMES_FALLBACK_MODELS: 'upstage/solar-mini-4-5:free',
-        HERMES_MODEL_TIMEOUT_MS: '240000'
+        HERMES_MODEL_TIMEOUT_MS: '240000',
+        CODEX_MODEL: 'gpt-6.1-sol'
       },
       error_file: '/var/www/Greatflowers-ai-marketing/logs/error.log',
       out_file: '/var/www/Greatflowers-ai-marketing/logs/out.log',
